@@ -1,6 +1,7 @@
 ﻿import os
 import json
 import ast
+import hashlib
 import torch
 import numpy as np
 import pandas as pd
@@ -97,3 +98,39 @@ class cvrpTextDataset(Dataset):
             "w_star": self.w_star[idx],
             "z_star": self.z_star[idx]
         }
+
+    def _cache_fingerprint(self, csv_file):
+        # identify the dataset and optimization model
+        digest = hashlib.sha256()
+
+        with open(csv_file, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+
+        model_config = {
+            "model_class": type(self.opt_model).__name__,
+            "num_nodes": self.opt_model.num_nodes,
+            "demands": np.asarray(self.opt_model.demands).tolist(),
+            "capacity": float(self.opt_model.capacity),
+            "num_vehicles": self.opt_model.num_vehicles,
+            "edges": self.opt_model.edges,
+            "cache_version": 2
+        }
+
+        digest.update(
+            json.dumps(model_config, sort_keys=True).encode("utf-8")
+        )
+
+        return digest.hexdigest()
+
+    def _save_cache(self, cache_path):
+        # write the cache atomically to avoid partial files
+        cache = {
+            "fingerprint": self.cache_fingerprint,
+            "w_star": self.w_star,
+            "z_star": self.z_star
+        }
+
+        temp_path = cache_path + ".tmp"
+        torch.save(cache, temp_path)
+        os.replace(temp_path, cache_path)

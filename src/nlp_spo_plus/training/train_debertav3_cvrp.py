@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import pyepo
 import time
-
+import ast
+import json
 # internal imports
 from nlp_spo_plus.data.cvrp_text_dataset import cvrpTextDataset
 from nlp_spo_plus.models.debertav3_cvrp import DeBERTaCVRP1
@@ -166,48 +167,79 @@ class DeBERTaCVRPTrainer:
 
         return total_regret / len(self.val_loader.dataset)
 
+
     def _plot_and_save_metrics(self):
-        # generate performance graph and export raw data for future multi experiment benchmarks
-        plot_dir = PROJECT_ROOT / "plots" / "textual_dfl" / self.config.nlp_model_name / self.config.experiment_name
-        os.makedirs(plot_dir, exist_ok=True)
-        
-        epochs_mse = range(1, self.config.epochs_mse + 1)
-        epochs_spo = range(self.config.epochs_mse + 1, self.config.epochs_mse + self.config.epochs_spo + 1)
-        
-        # build and save the comparative dataframe
+        # save metrics for completed epochs
+        plot_dir = (
+            PROJECT_ROOT / "plots" / "textual_dfl"
+            / self.config.nlp_model_name
+            / self.config.experiment_name
+        )
+        plot_dir.mkdir(parents=True, exist_ok=True)
+
+        n_mse = len(self.config.history_mse_loss)
+        n_spo = len(self.config.history_spo_loss)
+        n_epochs = n_mse + n_spo
+
+        if len(self.config.history_regret) != n_epochs:
+            raise ValueError("Inconsistent training history lengths.")
+
         metrics_df = pd.DataFrame({
-            "epoch": range(1, self.config.epochs_mse + self.config.epochs_spo + 1),
+            "epoch": np.arange(1, n_epochs + 1),
             "exact_regret": self.config.history_regret,
-            "mse_loss": self.config.history_mse_loss + [np.nan] * self.config.epochs_spo,
-            "spo_loss": [np.nan] * self.config.epochs_mse + self.config.history_spo_loss
+            "mse_loss": (
+                self.config.history_mse_loss
+                + [np.nan] * n_spo
+            ),
+            "spo_loss": (
+                [np.nan] * n_mse
+                + self.config.history_spo_loss
+            )
         })
+
         metrics_df.to_csv(plot_dir / "metrics.csv", index=False)
-        
-        # plot and save the png for this specific training run
+
+        # plot training losses and exact decision regret
         fig, ax1 = plt.subplots(figsize=(10, 6))
 
-        ax1.set_xlabel("Epochs")
-        ax1.set_ylabel("Loss (MSE & SPO+)", color="tab:blue")
-        ax1.plot(epochs_mse, self.config.history_mse_loss, 'b--', label="MSE Loss (Warm-up)")
-        
-        if self.config.epochs_spo > 0:
-            ax1.plot(epochs_spo, self.config.history_spo_loss, 'b-', label="SPO+ Loss")
-            
-        ax1.tick_params(axis='y', labelcolor="tab:blue")
+        if n_mse:
+            ax1.plot(
+                range(1, n_mse + 1),
+                self.config.history_mse_loss,
+                "b--",
+                label="MSE Loss"
+            )
+
+        if n_spo:
+            ax1.plot(
+                range(n_mse + 1, n_epochs + 1),
+                self.config.history_spo_loss,
+                "b-",
+                label="Hybrid SPO+ Loss"
+            )
+
+        ax1.set_xlabel("Epoch")
+        ax1.set_ylabel("Training Loss")
         ax1.legend(loc="upper left")
-        
+
         ax2 = ax1.twinx()
-        ax2.set_ylabel("Decision Regret (Exact)", color="tab:red")
-        ax2.plot(range(1, len(self.config.history_regret) + 1), self.config.history_regret, 'r-', linewidth=2, label="Regret")
-        ax2.tick_params(axis='y', labelcolor="tab:red")
+        ax2.plot(
+            range(1, n_epochs + 1),
+            self.config.history_regret,
+            "r-",
+            label="Exact Decision Regret"
+        )
+        ax2.set_ylabel("Decision Regret")
         ax2.legend(loc="upper right")
 
-        plt.title(f"{self.config.nlp_model_name} | Eval: {self.config.exact_model_name} | Exp: {self.config.experiment_name}")
+        plt.title(
+            f"{self.config.nlp_model_name} | "
+            f"{self.config.experiment_name}"
+        )
+
         fig.tight_layout()
-        
-        plot_path = plot_dir / "training_metrics.png"
-        plt.savefig(plot_path, dpi=300)
-        print(f"Metrics saved to {plot_dir}/")
+        fig.savefig(plot_dir / "training_metrics.png", dpi=300)
+        plt.close(fig)
 
     def fit(self):
         save_dir = PROJECT_ROOT / "models" / "textual_dfl" / self.config.nlp_model_name / self.config.experiment_name
@@ -263,68 +295,177 @@ class DeBERTaCVRPTrainer:
 
         print("\nTraining workflow finalized. Check the models folder for the best weights.")
 
+    def _cache_fingerprint(self, csv_file):
+        # identify the dataset and optimization model
+        digest = hashlib.sha256()
+
+        with open(csv_file, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+
+        model_config = {
+            "model_class": type(self.opt_model).__name__,
+            "num_nodes": self.opt_model.num_nodes,
+            "demands": np.asarray(self.opt_model.demands).tolist(),
+            "capacity": float(self.opt_model.capacity),
+            "num_vehicles": self.opt_model.num_vehicles,
+            "edges": self.opt_model.edges,
+            "cache_version": 2
+        }
+
+        digest.update(
+            json.dumps(model_config, sort_keys=True).encode("utf-8")
+        )
+
+        return digest.hexdigest()
+
+    def _save_cache(self, cache_path):
+        # write the cache atomically to avoid partial files
+        cache = {
+            "fingerprint": self.cache_fingerprint,
+            "w_star": self.w_star,
+            "z_star": self.z_star
+        }
+
+        temp_path = cache_path + ".tmp"
+        torch.save(cache, temp_path)
+        os.replace(temp_path, cache_path)
+    
+def load_cvrp_parameters(csv_path: Path):
+    # load the optimization parameters stored during data generation
+    df = pd.read_csv(csv_path, usecols=["demands", "capacity"])
+
+    if df.empty or df.isna().any().any():
+        raise ValueError("Missing CVRP parameters in the dataset.")
+
+    demands = np.asarray(
+        [int(v) for v in ast.literal_eval(df.iloc[0]["demands"])],
+        dtype=int
+    )
+    capacity = int(df.iloc[0]["capacity"])
+
+    # ensure all instances share the same CVRP constraints
+    for raw_demands, raw_capacity in zip(df["demands"], df["capacity"]):
+        current_demands = np.asarray(
+            [int(v) for v in ast.literal_eval(raw_demands)],
+            dtype=int
+        )
+
+        if not np.array_equal(current_demands, demands):
+            raise ValueError("Inconsistent demands across instances.")
+
+        if int(raw_capacity) != capacity:
+            raise ValueError("Inconsistent vehicle capacity across instances.")
+
+    return demands, capacity
+
 if __name__ == "__main__":
     num_clients = 10
-    num_vehicules = 3
+    num_vehicles = 3
     num_nodes = num_clients + 1
-    
-    rnd = np.random.RandomState(135)
-    demands = np.zeros(num_nodes, dtype=int)
-    demands[1:] = rnd.randint(1, 10, size=num_clients)
-    capacity = math.ceil((np.sum(demands) / num_vehicules) * 1.2)
-    
-    # initialization of components
+
+    # dataset paths
+    data_dir = PROJECT_ROOT / "data" / "synthetic" / "textual"
+    full_csv_path = data_dir / "dataset_cvrp_nlp.csv"
+    train_csv_path = data_dir / "train_temp.csv"
+    val_csv_path = data_dir / "val_temp.csv"
+
+    # load the original cvrp parameters
+    demands, capacity = load_cvrp_parameters(full_csv_path)
+
+    if len(demands) != num_nodes or demands[0] != 0:
+        raise ValueError("Invalid CVRP demand vector.")
+
+    if np.any(demands[1:] < 0) or np.any(demands[1:] > capacity):
+        raise ValueError("Invalid customer demands or vehicle capacity.")
+
+    if demands.sum() > num_vehicles * capacity:
+        raise ValueError("Insufficient total vehicle capacity.")
+
+    print(f"CVRP demands: {demands.tolist()}")
+    print(f"Vehicle capacity: {capacity}")
+    print(f"Number of vehicles: {num_vehicles}")
+
+    # initialize optimization models
     opt_model_exact = cvrpMTZModel(
-        num_nodes=num_nodes, 
-        demands=demands, 
-        capacity=capacity, 
-        num_vehicles=num_vehicules
+        num_nodes=num_nodes,
+        demands=demands,
+        capacity=capacity,
+        num_vehicles=num_vehicles
     )
-    
+
     opt_model_relaxed = cvrpMTZModelRel(
-        num_nodes=num_nodes, 
-        demands=demands, 
-        capacity=capacity, 
-        num_vehicles=num_vehicules
+        num_nodes=num_nodes,
+        demands=demands,
+        capacity=capacity,
+        num_vehicles=num_vehicles
     )
-    
+
+    # initialize the nlp model and training configuration
     model = DeBERTaCVRP1(num_nodes=num_nodes)
 
-    # define the experiment name dynamically
-    experiment_name = f"SPO_{opt_model_relaxed.__class__.__name__}" 
+    experiment_name = f"SPO_{opt_model_relaxed.__class__.__name__}"
 
     config = TrainConfig(
-        nlp_model_name=model.__class__.__name__, 
-        exact_model_name=opt_model_exact.__class__.__name__, 
+        nlp_model_name=model.__class__.__name__,
+        exact_model_name=opt_model_exact.__class__.__name__,
         experiment_name=experiment_name
     )
 
-    full_csv_path = PROJECT_ROOT / "data" / "synthetic" / "textual" / "dataset_cvrp_nlp.csv"
-    train_csv_path = PROJECT_ROOT / "data" / "synthetic" / "textual" / "train_temp.csv"
-    val_csv_path = PROJECT_ROOT / "data" / "synthetic" / "textual" / "val_temp.csv"
+    # generate reproducible train and validation splits
+    df = pd.read_csv(full_csv_path)
 
-    if not os.path.exists(train_csv_path):
-        df = pd.read_csv(full_csv_path)
-        train_df = df.sample(frac=0.8, random_state=42)
-        val_df = df.drop(train_df.index)
-        train_df.to_csv(train_csv_path, index=False)
-        val_df.to_csv(val_csv_path, index=False)
+    required_columns = ["node_texts", "costs", "demands", "capacity"]
 
-    # instantiate datasets which will safely hit the cache or generate it once
-    train_dataset = cvrpTextDataset(csv_file=str(train_csv_path), opt_model=opt_model_exact)
-    val_dataset = cvrpTextDataset(csv_file=str(val_csv_path), opt_model=opt_model_exact)
-    
-    train_loader = DataLoader(train_dataset, batch_size=config.batch_size, shuffle=True)
-    val_loader = DataLoader(val_dataset, batch_size=config.batch_size, shuffle=False)
-    
-    # execution
+    if not set(required_columns).issubset(df.columns):
+        raise ValueError("Missing required dataset columns.")
+
+    if df[required_columns].isna().any().any():
+        raise ValueError("Dataset contains missing required values.")
+
+    if df.empty:
+        raise ValueError("Dataset is empty.")
+
+    train_df = df.sample(frac=0.8, random_state=42)
+    val_df = df.drop(train_df.index)
+
+    train_df.to_csv(train_csv_path, index=False)
+    val_df.to_csv(val_csv_path, index=False)
+
+    print(f"Training instances: {len(train_df)}")
+    print(f"Validation instances: {len(val_df)}")
+
+    # initialize datasets with exact optimization supervision
+    train_dataset = cvrpTextDataset(
+        csv_file=str(train_csv_path),
+        opt_model=opt_model_exact
+    )
+
+    val_dataset = cvrpTextDataset(
+        csv_file=str(val_csv_path),
+        opt_model=opt_model_exact
+    )
+
+    train_loader = DataLoader(
+        train_dataset,
+        batch_size=config.batch_size,
+        shuffle=True
+    )
+
+    val_loader = DataLoader(
+        val_dataset,
+        batch_size=config.batch_size,
+        shuffle=False
+    )
+
+    # initialize and run the training pipeline
     trainer = DeBERTaCVRPTrainer(
-        model=model, 
-        opt_model_exact=opt_model_exact, 
-        opt_model_relaxed=opt_model_relaxed, 
-        train_loader=train_loader, 
-        val_loader=val_loader, 
+        model=model,
+        opt_model_exact=opt_model_exact,
+        opt_model_relaxed=opt_model_relaxed,
+        train_loader=train_loader,
+        val_loader=val_loader,
         config=config
     )
-    
+
     trainer.fit()
