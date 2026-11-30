@@ -1,0 +1,14 @@
+,value
+poly_degree,4
+noise_width,0.1
+data_seed,135
+evaluation_seed,42
+total_instances,2500
+training_instances,2000
+validation_instances_tested,20
+num_nodes,11
+num_clients,10
+num_vehicles,3
+capacity,24
+baseline,optimal route under mean training costs
+optimization_model,cvrpMTZModel

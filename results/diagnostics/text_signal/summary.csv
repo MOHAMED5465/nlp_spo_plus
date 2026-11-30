@@ -1,0 +1,11 @@
+,value
+n_validation,20.0
+mean_additive_residual_ratio,0.2541394939548843
+std_additive_residual_ratio,0.054578211226981595
+mean_regret,215.93867814875944
+std_regret,66.26935428359484
+median_regret,218.5698356628418
+mean_relative_regret_percent,19.069077929337578
+fraction_different_solutions,1.0
+min_vehicles_used,3.0
+max_vehicles_used,3.0

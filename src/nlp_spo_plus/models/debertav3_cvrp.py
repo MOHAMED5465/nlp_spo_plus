@@ -32,11 +32,15 @@ class DeBERTaCVRP1(nn.Module):
         # edge cost prediction head
         hidden_size = base_model.config.hidden_size
         self.edge_head = nn.Sequential(
-            nn.Linear(2*hidden_size, 256),
+            nn.Linear(2 * hidden_size, 256),
             nn.ReLU(),
             nn.Dropout(0.1),
-            nn.Linear(256, 1),
-            nn.Softplus()
+            nn.Linear(256, 1)
+        )
+
+        # learn fixed edge-specific costs
+        self.edge_bias = nn.Parameter(
+            torch.zeros(num_nodes, num_nodes)
         )
 
     def forward(self, input_ids, attention_mask):
@@ -68,7 +72,11 @@ class DeBERTaCVRP1(nn.Module):
 
         self.edge_head = self.edge_head.float()
 
-        c_matrix = self.edge_head(edge_inputs).squeeze(-1) # B, N, N
+        # combine text-dependent and fixed edge effects
+        c_logits = self.edge_head(edge_inputs).squeeze(-1)
+        c_matrix = torch.nn.functional.softplus(
+            c_logits + self.edge_bias
+        )
         
         mask = ~torch.eye(N, dtype=torch.bool, device=c_matrix.device)
         
