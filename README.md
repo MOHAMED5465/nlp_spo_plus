@@ -88,14 +88,17 @@ $$
 
 Shared weights allow the architecture to be *applied* to different graph sizes, but **generalization beyond the fixed-size training instances has not been demonstrated**.
 
-## 4. Learning objectives
 
-### 4.1 MSE regression
+## 4. Learning Objectives
+
+### 4.1 MSE Regression
 
 The predictive baseline minimizes
 
 $$
-\mathcal L_{\mathrm{MSE}}(\hat c,c)=\frac{1}{|E|}\lVert\hat c-c\rVert_2^2.
+\mathcal{L}_{\mathrm{MSE}}(\hat{c},c)
+=
+\frac{1}{|E|}\left\|\hat{c}-c\right\|_{2}^{2}.
 $$
 
 ### 4.2 Standard SPO+
@@ -103,44 +106,63 @@ $$
 For minimization over the integer-feasible set, the standard SPO+ surrogate is
 
 $$
-\mathcal L_{\mathrm{SPO+}}(\hat c,c)
-=-z_I^*(2\hat c-c)+2\hat c^\top w_I^*(c)-z_I^*(c),
+\mathcal{L}_{\mathrm{SPO+}}(\hat{c},c)
+=
+-z_{I}^{*}(2\hat{c}-c)
++2\hat{c}^{\top}w_{I}^{*}(c)
+-z_{I}^{*}(c),
 $$
 
-where $w_I^*(c)$ is a true-cost optimal integer decision.
+where $w_{I}^{*}(c)$ is a true-cost optimal integer decision.
 
-### 4.3 Hybrid integer–LP surrogate
+### 4.3 Hybrid Integer–LP Surrogate
 
 To avoid an integer solve for every SPO+ training example, the project investigates
 
 $$
-\boxed{\mathcal L_{\mathrm{hybrid}}(\hat c,c)
-=-z_L^*(2\hat c-c)+2\hat c^\top w_I^*(c)-z_I^*(c)}
+\boxed{
+\mathcal{L}_{\mathrm{hybrid}}(\hat{c},c)
+=
+-z_{L}^{*}(2\hat{c}-c)
++2\hat{c}^{\top}w_{I}^{*}(c)
+-z_{I}^{*}(c)
+}
 $$
 
 with
 
 $$
-z_L^*(q)=\min_{w\in S_L}q^\top w,\qquad S_I\subseteq S_L,
+z_{L}^{*}(q)
+=
+\min_{w\in S_{L}}q^{\top}w,
+\qquad
+S_{I}\subseteq S_{L},
 $$
 
-where $S_L$ is a continuous CVRP relaxation. Exact integer decisions and objective values are precomputed, while a relaxed optimization model is used during training through **PyEPO**.
+where $S_{L}$ is a continuous CVRP relaxation. Exact integer decisions and objective values are precomputed, while a relaxed optimization model is used during training through **PyEPO**.
 
-As $S_I\subseteq S_L$,
-
-$$
-\mathcal L_{\mathrm{hybrid}}(\hat c,c)
-\geq\mathcal L_{\mathrm{SPO+}}(\hat c,c)
-\geq R_I(\hat c,c).
-$$
-
-At differentiability points, a subgradient with respect to predicted costs is
+Since $S_{I}\subseteq S_{L}$,
 
 $$
-2\left(w_I^*(c)-w_L^*(2\hat c-c)\right).
+\mathcal{L}_{\mathrm{hybrid}}(\hat{c},c)
+\geq
+\mathcal{L}_{\mathrm{SPO+}}(\hat{c},c)
+\geq
+R_{I}(\hat{c},c).
 $$
 
-**Caveat:** This is a relaxation-based *hybrid surrogate*, not the standard SPO+ loss over a single feasible region. It can remain strictly positive even when $\hat c=c$, owing to the integrality gap. The gradient implementation and its empirical behavior require explicit verification; the upper-bound property alone does not establish improved regret or faster end-to-end training.
+A subgradient with respect to the predicted costs is
+
+$$
+2\left(
+w_{I}^{*}(c)
+-
+w_{L}^{*}(2\hat{c}-c)
+\right).
+$$
+
+**Caveat:** This is a relaxation-based *hybrid surrogate*, not the standard SPO+ loss over a single feasible region. It can remain strictly positive even when $\hat{c}=c$, owing to the integrality gap. The gradient implementation and its empirical behavior require explicit verification; the upper-bound property alone does not establish improved regret or faster end-to-end training.
+
 
 ## 5. Experimental comparison
 
