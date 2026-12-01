@@ -89,29 +89,30 @@ $$
 Shared weights allow the architecture to be *applied* to different graph sizes, but **generalization beyond the fixed-size training instances has not been demonstrated**.
 
 
+
 ## 4. Learning Objectives
 
 ### 4.1 MSE Regression
 
 The predictive baseline minimizes
 
-$$
+```math
 \mathcal{L}_{\mathrm{MSE}}(\hat{c},c)
 =
 \frac{1}{|E|}\left\|\hat{c}-c\right\|_{2}^{2}.
-$$
+```
 
 ### 4.2 Standard SPO+
 
 For minimization over the integer-feasible set, the standard SPO+ surrogate is
 
-$$
+```math
 \mathcal{L}_{\mathrm{SPO+}}(\hat{c},c)
 =
 -z_{I}^{*}(2\hat{c}-c)
 +2\hat{c}^{\top}w_{I}^{*}(c)
--z_{I}^{*}(c),
-$$
+-z_{I}^{*}(c).
+```
 
 where $w_{I}^{*}(c)$ is a true-cost optimal integer decision.
 
@@ -119,7 +120,7 @@ where $w_{I}^{*}(c)$ is a true-cost optimal integer decision.
 
 To avoid an integer solve for every SPO+ training example, the project investigates
 
-$$
+```math
 \boxed{
 \mathcal{L}_{\mathrm{hybrid}}(\hat{c},c)
 =
@@ -127,39 +128,39 @@ $$
 +2\hat{c}^{\top}w_{I}^{*}(c)
 -z_{I}^{*}(c)
 }
-$$
+```
 
 with
 
-$$
+```math
 z_{L}^{*}(q)
 =
 \min_{w\in S_{L}}q^{\top}w,
 \qquad
-S_{I}\subseteq S_{L},
-$$
+S_{I}\subseteq S_{L}.
+```
 
 where $S_{L}$ is a continuous CVRP relaxation. Exact integer decisions and objective values are precomputed, while a relaxed optimization model is used during training through **PyEPO**.
 
 Since $S_{I}\subseteq S_{L}$,
 
-$$
+```math
 \mathcal{L}_{\mathrm{hybrid}}(\hat{c},c)
 \geq
 \mathcal{L}_{\mathrm{SPO+}}(\hat{c},c)
 \geq
 R_{I}(\hat{c},c).
-$$
+```
 
 A subgradient with respect to the predicted costs is
 
-$$
+```math
 2\left(
 w_{I}^{*}(c)
 -
 w_{L}^{*}(2\hat{c}-c)
 \right).
-$$
+```
 
 **Caveat:** This is a relaxation-based *hybrid surrogate*, not the standard SPO+ loss over a single feasible region. It can remain strictly positive even when $\hat{c}=c$, owing to the integrality gap. The gradient implementation and its empirical behavior require explicit verification; the upper-bound property alone does not establish improved regret or faster end-to-end training.
 
