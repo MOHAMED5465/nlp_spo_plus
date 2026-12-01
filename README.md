@@ -1,166 +1,182 @@
 # NLP-Driven Decision-Focused Learning for CVRP
 
-This repository explores **Decision-Focused Learning (DFL)** for the Capacitated Vehicle Routing Problem (CVRP), combining Natural Language Processing (NLP), Machine Learning, and Combinatorial Optimization.
+**Learning routing costs from natural-language operational reports, with an emphasis on downstream decision quality.**
 
-The objective is to learn routing costs from natural-language descriptions of operational conditions, such as traffic, weather, and local events, while accounting for the impact of prediction errors on downstream routing decisions.
+This repository is an ongoing research project at the intersection of **Natural Language Processing (NLP)**, **Decision-Focused Learning (DFL)**, and **Combinatorial Optimization**. It investigates whether training a neural cost predictor with a decision-oriented objective improves solutions to the **Capacitated Vehicle Routing Problem (CVRP)** compared with conventional mean-squared-error (MSE) regression.
 
-Rather than optimizing prediction accuracy alone, the project investigates whether decision-focused training can improve routing quality, measured through **decision regret**, compared with conventional regression-based approaches.
+Node-level descriptions encode operational conditions—including weather, traffic, and local events. A Transformer predicts directed edge costs from these descriptions; a CVRP solver then uses the predicted costs to choose routes. The main evaluation criterion is **decision regret under the true costs**, measured using an exact integer CVRP model.
 
-## 1. Problem Formulation
+> **Status:** Research in progress. The experimental protocol and training pipelines are being developed and validated; this README does not claim that SPO+ outperforms MSE.
 
-We consider a CVRP defined on a directed graph $G=(V,E)$, where edge costs depend on operational conditions described in textual inputs.
+## 1. Problem and evaluation metric
 
-A neural network $f_\theta$ predicts the vector of edge costs $\hat{c}$ from these inputs. The predicted costs are then used to solve the routing problem:
+Let $G=(V,E)$ be a directed graph, $S_I \subseteq \{0,1\}^{|E|}$ the set of feasible CVRP routing decisions, and $c \in \mathbb{R}^{|E|}$ the true arc-cost vector.
 
-$$
-\hat{w} \in \arg\min_{w \in S_{\mathrm{CVRP}}} \hat{c}^{\top} w
-$$
-
-where $S_{\mathrm{CVRP}}$ denotes the set of feasible integer CVRP solutions.
-
-The quality of the resulting decision is evaluated using the true edge costs $c$, through the decision regret:
+Given text inputs $T=(t_i)_{i\in V}$, the model predicts $\hat c=f_\theta(T)$. Its predicted-cost decision is
 
 $$
-R(\hat{c},c) = c^{\top}\hat{w} - z^*(c)
+\hat w\in\arg\min_{w\in S_I}\hat c^\top w.
 $$
 
-where:
+Define the true optimal objective as
 
 $$
-z^*(c) = \min_{w \in S_{\mathrm{CVRP}}} c^{\top}w
+z_I^*(c)=\min_{w\in S_I}c^\top w.
 $$
 
-The central research question is whether minimizing a decision-oriented training objective produces better routing decisions than minimizing prediction error alone.
-
-## 2. Learning Architecture
-
-### Node-Level NLP Encoding
-
-The model uses a shared Transformer encoder to process node-level textual descriptions independently.
-
-- **Text encoder:** DeBERTa-v3-base generates contextualized representations of node-level operational information.
-- **Parameter-efficient fine-tuning:** Low-Rank Adaptation (LoRA) is used to adapt the Transformer while reducing the number of trainable parameters.
-- **Edge prediction:** A shared multilayer perceptron (MLP) predicts directed edge costs from concatenated source and destination node representations.
-
-For nodes $i$ and $j$:
+The **integer decision regret** is
 
 $$
-h_i = f_{\theta}(t_i)
+R_I(\hat c,c)=c^\top\hat w-z_I^*(c)\geq 0.
 $$
 
+All reported decision regret should be computed with **integer-feasible routing solutions**. Prediction MSE is tracked separately: lower prediction error does not necessarily mean lower routing regret.
+
+## 2. Synthetic textual CVRP data
+
+The textual dataset was generated for a fixed-size CVRP setting:
+
+| Setting | Value |
+| --- | --- |
+| Generated instances | 2,500 |
+| Customers | 10 (plus one depot) |
+| Vehicles | 3 |
+| Cost nonlinearity | `deg = 4` |
+| Multiplicative noise width | `noise_width = 0.1` |
+| Data-generation seed | `135` |
+| Text generation | Qwen2.5-7B via Ollama |
+
+Each node has latent operational attributes (weather, traffic, events) that are used to generate a natural-language report. Reports also include semantically irrelevant contextual details.
+
+The arc-cost generation mechanism is
+
 $$
-\hat{c}_{ij} = g_{\phi}([h_i;h_j])
+c_{ij}=d_{ij}+\frac{(p_i+p_j+3)^4}{3^3}\,\varepsilon_{ij},
+\qquad \varepsilon_{ij}\sim\mathcal U(0.9,1.1),
 $$
 
-where:
+where $d_{ij}$ is the fixed geometric distance and $p_i$ is a penalty constructed from the operational attributes of node $i$.
 
-- $t_i$ is the textual description associated with node $i$.
-- $f_{\theta}$ is the shared Transformer encoder.
-- $h_i$ is the learned node representation.
-- $g_{\phi}$ is the edge prediction MLP.
+**Important distinction:** The latent operational attributes influence the costs, but the per-arc noise is not recoverable from the text. In the current text-only architecture, geographic distances are not explicitly supplied as model features either; their role as fixed arc-specific structure is a modeling limitation to investigate.
 
-This architecture avoids concatenating all node descriptions into a single Transformer input and allows the same encoder and edge predictor to be applied to graphs with different numbers of nodes.
+### Dataset diagnostics
 
-Generalization to larger or previously unseen graphs remains an empirical question.
+The diagnostic script `scripts/check_text_signal.py` studies:
 
-## 3. Decision-Focused Learning
+- **Non-additive cost variation:** the relative residual after fitting node-additive changes of the form $a_i+a_j$ to instance-specific costs relative to the training mean.
+- **Mean-cost baseline regret:** the loss incurred by using a single route optimized under mean training costs, evaluated under each instance's true costs.
+- **Absolute and relative regret:** complementary measures of decision sensitivity.
 
-### 3.1 MSE Baseline
+Plots are written to `plots/diagnostics/text_signal/`, and numerical results and experiment metadata to `results/diagnostics/text_signal/`.
 
-The standard predict-then-optimize approach trains the model to minimize the Mean Squared Error (MSE) between predicted and true routing costs.
+These diagnostics show whether instance-dependent costs matter for routing. **They do not, on their own, establish how much decision-relevant information a text encoder can recover.**
 
-However, minimizing prediction error does not necessarily minimize decision regret: prediction errors can have different consequences depending on their impact on the optimal routing solution.
+## 3. NLP cost-prediction architecture
 
-### 3.2 SPO+ and Relaxation-Based Training
+The model uses a shared **DeBERTa-v3-base** encoder with **Low-Rank Adaptation (LoRA)** and a shared edge-prediction multilayer perceptron (MLP).
 
-The project investigates **Smart Predict-and-Optimize (SPO+)**, a convex surrogate loss for decision regret with respect to predicted costs.
+For node $i$ and directed edge $(i,j)$:
 
-For the integer CVRP, the standard SPO+ loss is:
+$$
+h_i=f_\theta(t_i),\qquad \hat c_{ij}=g_\phi([h_i;h_j]).
+$$
 
-```math
-\mathcal{L}_{\mathrm{SPO+}}(\hat{c},c)
-=
--z_I^*(2\hat{c}-c)
-+2\hat{c}^{\top}w_I^*(c)
--z_I^*(c)
-```
+- The same text encoder processes each node description.
+- Source and destination embeddings are concatenated in order, allowing directed predictions.
+- The edge head outputs nonnegative cost estimates.
+- Model parameters are shared across nodes and edges.
 
-where the optimal integer objective value and solution are defined as:
+Shared weights allow the architecture to be *applied* to different graph sizes, but **generalization beyond the fixed-size training instances has not been demonstrated**.
 
-```math
-z_I^*(c) = \min_{w \in S_I} c^{\top}w
-```
+## 4. Learning objectives
 
-```math
-w_I^*(c) \in \arg\min_{w \in S_I} c^{\top}w
-```
+### 4.1 MSE regression
 
-Because repeatedly solving a MILP during training can be computationally expensive, the project uses a **hybrid integer-continuous relaxation approach**:
+The predictive baseline minimizes
 
-```math
-\mathcal{L}_{\mathrm{hybrid}}(\hat{c},c)
-=
--z_L^*(2\hat{c}-c)
-+2\hat{c}^{\top}w_I^*(c)
--z_I^*(c)
-```
+$$
+\mathcal L_{\mathrm{MSE}}(\hat c,c)=\frac{1}{|E|}\lVert\hat c-c\rVert_2^2.
+$$
 
-where:
+### 4.2 Standard SPO+
 
-- `w_I^*(c)` and `z_I^*(c)` are precomputed using an exact MILP solver.
-- `z_L^*(2c_hat - c)` is obtained by solving a continuous relaxation during training.
-- PyEPO provides optimization-based subgradients for neural network training.
+For minimization over the integer-feasible set, the standard SPO+ surrogate is
 
-When the continuous feasible region contains the integer feasible set, the hybrid loss remains a convex upper bound on the integer decision regret:
+$$
+\mathcal L_{\mathrm{SPO+}}(\hat c,c)
+=-z_I^*(2\hat c-c)+2\hat c^\top w_I^*(c)-z_I^*(c),
+$$
 
-```math
-\mathcal{L}_{\mathrm{hybrid}}(\hat{c},c)
-\geq
-\mathcal{L}_{\mathrm{SPO+}}(\hat{c},c)
-\geq
-R_I(\hat{c},c)
-```
+where $w_I^*(c)$ is a true-cost optimal integer decision.
 
-This approach reduces the computational cost of optimization calls during training while retaining exact integer solutions as supervision. Its effectiveness depends, among other factors, on the quality of the continuous relaxation.
+### 4.3 Hybrid integer–LP surrogate
 
-### 3.3 Training Strategy
+To avoid an integer solve for every SPO+ training example, the project investigates
 
-The textual DFL pipeline follows two stages:
+$$
+\boxed{\mathcal L_{\mathrm{hybrid}}(\hat c,c)
+=-z_L^*(2\hat c-c)+2\hat c^\top w_I^*(c)-z_I^*(c)}
+$$
 
-1. **MSE warm-up:** Train the NLP model to estimate routing costs using a standard regression objective.
-2. **Decision-focused fine-tuning:** Continue training using the hybrid SPO+ loss to account for downstream routing decisions.
+with
 
-Model selection is based on validation decision regret, evaluated using the integer CVRP solver.
+$$
+z_L^*(q)=\min_{w\in S_L}q^\top w,\qquad S_I\subseteq S_L,
+$$
 
-## 4. Optimization Models
+where $S_L$ is a continuous CVRP relaxation. Exact integer decisions and objective values are precomputed, while a relaxed optimization model is used during training through **PyEPO**.
 
-The optimization component is implemented using **Gurobi** and **PyEPO**.
+As $S_I\subseteq S_L$,
 
-The current textual DFL pipeline uses:
+$$
+\mathcal L_{\mathrm{hybrid}}(\hat c,c)
+\geq\mathcal L_{\mathrm{SPO+}}(\hat c,c)
+\geq R_I(\hat c,c).
+$$
 
-- **Exact CVRP model:** Mixed-Integer Linear Programming formulation based on Miller-Tucker-Zemlin (MTZ) constraints, used to generate optimal supervision labels and evaluate decision regret.
-- **Relaxed CVRP model:** Continuous relaxation of the MTZ formulation, used for optimization-based training.
+At differentiability points, a subgradient with respect to predicted costs is
 
-Additional relaxations, including assignment-based and flow-based formulations, are investigated in the numerical DFL experiments to study the trade-off between computational efficiency and decision quality.
+$$
+2\left(w_I^*(c)-w_L^*(2\hat c-c)\right).
+$$
 
-## 5. Experimental Setup and Research Objectives
+**Caveat:** This is a relaxation-based *hybrid surrogate*, not the standard SPO+ loss over a single feasible region. It can remain strictly positive even when $\hat c=c$, owing to the integrality gap. The gradient implementation and its empirical behavior require explicit verification; the upper-bound property alone does not establish improved regret or faster end-to-end training.
 
-The project uses synthetic CVRP instances in which edge costs depend on nonlinear transformations of operational conditions.
+## 5. Experimental comparison
 
-For the textual experiments, node-level descriptions contain both:
+The primary planned comparison is **MSE-only versus MSE warm-up followed by hybrid SPO+**.
 
-- **Decision-relevant information:** Operational conditions influencing routing costs.
-- **Semantic distractors:** Contextual information that does not directly affect the underlying cost function.
+| Stage | MSE-only baseline | MSE + hybrid SPO+ |
+| --- | --- | --- |
+| Shared initialization | Same model and MSE warm-up checkpoint | Same model and MSE warm-up checkpoint |
+| Warm-up | 15 epochs MSE | 15 epochs MSE |
+| Continuation | 50 additional epochs MSE | 50 epochs hybrid SPO+ |
+| Routing evaluation | Exact integer CVRP regret | Exact integer CVRP regret |
 
-The experiments investigate three main questions:
+A shared checkpoint at the end of the warm-up is intended to isolate the **training-objective change** from the effects of initialization and extra training epochs. Both branches should use the same data partition, evaluation instances, and controlled random seeds.
 
-1. **Prediction versus decision quality:** How does decision-focused training compare with MSE in terms of prediction accuracy and exact CVRP regret?
-2. **Computational efficiency:** How do different optimization relaxations affect training time and decision quality?
-3. **Semantic robustness:** How does the model respond to irrelevant textual information, and can decision-focused training improve robustness to such distractors?
+**Primary metric:** mean and distribution of exact CVRP regret.  
+**Additional metrics:** relative regret, cost-prediction MSE, training time, and optimization-solver time.
 
-The numerical DFL experiments provide an initial evaluation of the relaxation-based training strategy before its application to Transformer-based textual cost prediction.
+The current dataset is split into training and validation subsets (80/20). A **separate held-out test set**, multiple random seeds, and paired comparisons on identical instances are planned for final claims. Validation regret is used for model selection and should not be reported as an unbiased final test result.
 
-## 6. Repository Structure
+### Checkpoints and reproducibility
+
+The intended workflow uses one shared MSE warm-up checkpoint followed by branch-specific checkpoints and metrics. The experiment directories distinguish `mse_only` from `mse_spo_plus` to avoid overwriting outputs. Checkpoints should preserve trainable weights, optimizer state, epoch/phase, and relevant random-number-generator states.
+
+The exact continuation and checkpoint-resume behavior should be smoke-tested locally before long GPU runs.
+
+## 6. Optimization models
+
+The optimization layer uses **Gurobi** and **PyEPO**.
+
+- **Exact MTZ MILP:** generates integer-optimal reference decisions and evaluates regret.
+- **MTZ LP relaxation:** provides a lower-cost optimization oracle for hybrid SPO+ training.
+- **Additional formulations:** assignment-based, flow-based, and subtour/capacity-cut formulations are available for numerical investigation of formulation strength and computational cost.
+
+A stronger relaxation may change both the surrogate and the computational cost. The impact on trained decision quality is an empirical question rather than an assumed result.
+
+## 7. Repository organization
 
 ```text
 nlp_spo_plus/
@@ -176,8 +192,15 @@ nlp_spo_plus/
 │   ├── numerical_dfl/
 │   └── textual_dfl/
 ├── plots/
+│   ├── diagnostics/
+│   │   └── text_signal/
 │   ├── numerical_dfl/
 │   └── textual_dfl/
+├── results/
+│   └── diagnostics/
+│       └── text_signal/
+├── scripts/
+│   └── check_text_signal.py
 ├── scientific_papers/
 ├── src/
 │   └── nlp_spo_plus/
@@ -185,27 +208,42 @@ nlp_spo_plus/
 │       ├── models/
 │       ├── optimization/
 │       └── training/
+│           ├── cvrp_experiment.py
+│           ├── train_debertav3_cvrp_mse.py
+│           └── train_debertav3_cvrp_mse_spo+.py
 ├── pyproject.toml
 ├── uv.lock
 └── README.md
 ```
 
-**Main directories:**
+The `src/nlp_spo_plus/` tree contains reusable Python implementation; `scripts/` contains stand-alone diagnostics; `models/`, `plots/`, and `results/` hold generated experiment artifacts. The precise presence of generated subdirectories depends on which experiments have been run.
 
-- `data/`: Raw, processed, and synthetic CVRP datasets.
-- `models/`: Saved model weights and training checkpoints.
-- `notebooks/`: Numerical and textual DFL experiments.
-- `plots/`: Training metrics and experimental visualizations.
-- `scientific_papers/`: Research references.
-- `src/nlp_spo_plus/data/`: Dataset generation and preprocessing.
-- `src/nlp_spo_plus/models/`: Neural network architectures.
-- `src/nlp_spo_plus/optimization/`: Gurobi optimization formulations and PyEPO interfaces.
-- `src/nlp_spo_plus/training/`: Training and evaluation pipelines.
+### Running the experiments
 
-## 7. Project Status
+Install the project dependencies from the repository root using the existing `pyproject.toml` / `uv.lock`, and configure a working Gurobi license before running optimization-backed experiments.
 
-This is an ongoing personal research project.
+```powershell
+# dataset diagnostic (from the repository root)
+python scripts/check_text_signal.py
 
-The current work focuses on establishing reliable numerical and textual DFL baselines, evaluating relaxation-based training, and developing reproducible experiments.
+# training experiments (from the repository root)
+python src/nlp_spo_plus/training/train_debertav3_cvrp_mse.py
+python "src/nlp_spo_plus/training/train_debertav3_cvrp_mse_spo+.py"
+```
 
-Future investigations may include additional optimization formulations, out-of-distribution evaluation, and more extensive analysis of semantic robustness.
+Training scripts require substantially more compute than dataset diagnostics. A GPU is recommended for DeBERTa training; optimization workloads also require adequate CPU resources.
+
+## 8. Research questions and current status
+
+The project is investigating:
+
+1. **Predictive versus decision-oriented learning:** Does hybrid SPO+ fine-tuning improve exact integer routing regret compared with an MSE-only continuation under a comparable training budget?
+2. **Relaxation quality versus computation:** How do alternative CVRP relaxations affect surrogate behavior, training time, and final decision quality?
+3. **Robustness to textual distractors:** How sensitive are learned routing decisions to operationally irrelevant language?
+4. **Generalization:** How does performance change across random seeds, new operational regimes, and potentially new CVRP graph configurations?
+
+**Implemented or prepared:** synthetic textual data generation, DeBERTa/LoRA arc-cost prediction, exact and relaxed CVRP models, two-stage training logic, exact-regret evaluation, and diagnostic scripts for cost variation and mean-cost baseline regret.
+
+**Still to validate experimentally:** correct hybrid-gradient behavior, end-to-end training and checkpoint restoration in the reorganized scripts, the controlled MSE-only versus SPO+ comparison, held-out testing, and robustness/generalization experiments.
+
+This repository is a **research work in progress**. Findings will be reported only after the relevant experiments have been run and checked.
