@@ -6,7 +6,6 @@ This repository is an ongoing research project at the intersection of **Natural 
 
 Node-level descriptions encode operational conditions—including weather, traffic, and local events. A Transformer predicts directed edge costs from these descriptions; a CVRP solver then uses the predicted costs to choose routes. The main evaluation criterion is **decision regret under the true costs**, measured using an exact integer CVRP model.
 
-> **Status:** Research in progress. The experimental protocol and training pipelines are being developed and validated; this README does not claim that SPO+ outperforms MSE.
 
 ## 1. Problem and evaluation metric
 
@@ -162,7 +161,7 @@ w_{L}^{*}(2\hat{c}-c)
 \right).
 ```
 
-**Caveat:** This is a relaxation-based *hybrid surrogate*, not the standard SPO+ loss over a single feasible region. It can remain strictly positive even when $\hat{c}=c$, owing to the integrality gap. The gradient implementation and its empirical behavior require explicit verification; the upper-bound property alone does not establish improved regret or faster end-to-end training.
+This is a relaxation-based *hybrid surrogate*, not the standard SPO+ loss over a single feasible region. It can remain strictly positive even when $\hat{c}=c$, owing to the integrality gap. The gradient implementation and its empirical behavior require explicit verification; the upper-bound property alone does not establish improved regret or faster end-to-end training.
 
 
 ## 5. Experimental comparison
