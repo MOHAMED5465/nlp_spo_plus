@@ -11,7 +11,7 @@ Node-level descriptions encode operational conditions—including weather, traff
 
 Let $G=(V,E)$ be a directed graph, $S_I \subseteq \{0,1\}^{|E|}$ the set of feasible CVRP routing decisions, and $c \in \mathbb{R}^{|E|}$ the true arc-cost vector.
 
-Given text inputs $T=(t_i)_{i\in V}$, the model predicts $\hat c=f_\theta(T)$. Its predicted-cost decision is
+Given text inputs $$T=(t_i)_{i\in V}$$, the model predicts $\hat c=f_\theta(T)$. Its predicted-cost decision is
 
 $$
 \hat w\in\arg\min_{w\in S_I}\hat c^\top w.
